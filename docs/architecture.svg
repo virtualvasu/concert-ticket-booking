@@ -47,12 +47,12 @@
   <text x="103" y="182" class="s">Polls <tspan class="ml">/api/me</tspan> every 1 s</text>
 
   <text x="428" y="138"><tspan class="h">Admin</tspan><tspan class="tag" dx="8">browser · /admin</tspan></text>
-  <text x="428" y="162" class="s">Set mode, N, T, hold H, gateway; start / stop</text>
+  <text x="428" y="162" class="s">Set N, T, H, gateway; start / stop; launch crowd</text>
   <text x="428" y="182" class="s">Polls <tspan class="ml">/api/admin/stats</tspan> for live charts</text>
 
-  <text x="753" y="138"><tspan class="h">Load generator</tspan><tspan class="tag" dx="8">Python asyncio</tspan></text>
-  <text x="753" y="162" class="s">YAML scenario + seed, 1k – 10k simulated users</text>
-  <text x="753" y="182" class="s">Records <tspan class="ml">client.jsonl</tspan> + exports trace</text>
+  <text x="753" y="138"><tspan class="h">Simulated buyers</tspan><tspan class="tag" dx="8">Python asyncio</tspan></text>
+  <text x="753" y="162" class="s">simulator: 7 personas, launched from /admin</text>
+  <text x="753" y="182" class="s">loadgen CLI: YAML scenario, 1k – 10k users</text>
 
   <!-- ============ Docker Compose boundary ============ -->
   <rect x="60" y="234" width="1000" height="772" rx="14" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="7 5"/>
@@ -88,7 +88,7 @@
   <text x="400" y="481" class="m">POST /sales, /start, /stop</text>
   <text x="400" y="499" class="m">GET  /stats, /consistency</text>
   <text x="400" y="517" class="m">GET  /sales/{id}/trace</text>
-  <text x="400" y="535" class="m">GET|PUT /gateway</text>
+  <text x="400" y="535" class="m">GET|PUT /gateway  POST /crowd</text>
   <text x="400" y="553" class="s">Middleware counts requests/s</text>
   <text x="105" y="572" class="s" style="fill:#64748b">Pay: hold checked → attempt recorded → gateway charged → seat SOLD, released, or refunded</text>
 
@@ -122,7 +122,8 @@
   <text x="262" y="730" class="s">INCR → FIFO ticket number</text>
   <text x="105" y="754" class="m">rps:{second}</text>
   <text x="262" y="754" class="s">requests per second</text>
-  <text x="105" y="784" class="s" style="fill:#64748b">Queue order = join order; head popped with ZPOPMIN</text>
+  <text x="105" y="778" class="m">pref:{sale}</text>
+  <text x="262" y="778" class="s">ticket type → FIFO per type</text>
 
   <!-- ============ postgres ============ -->
   <rect x="500" y="650" width="535" height="150" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="1.5" filter="url(#sh)"/>
@@ -142,7 +143,7 @@
 
   <!-- worker -> redis / postgres -->
   <path d="M265,868 L265,802" stroke="#c2410c" stroke-width="1.6" fill="none" marker-end="url(#arrO)"/>
-  <text x="275" y="840" class="lbl" style="fill:#9a3412">pop queue head</text>
+  <text x="275" y="840" class="lbl" style="fill:#9a3412">scan queue head</text>
   <path d="M760,868 L760,802" stroke="#c2410c" stroke-width="1.6" fill="none" marker-end="url(#arrO)"/>
   <text x="770" y="840" class="lbl" style="fill:#9a3412">release · expire · hold seats</text>
 

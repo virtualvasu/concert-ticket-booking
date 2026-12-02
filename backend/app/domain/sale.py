@@ -168,7 +168,9 @@ async def _end_sale(
     end_reason: str,
     user_reason: str,
 ) -> None:
-    """Reject every waiting user, mark the sale ended, commit, then empty the queue.
+    """Reject every user still without a seat, mark the sale ended, commit, then empty the queue.
+
+    That is everyone waiting in the queue (bucket mode) or still browsing (baseline mode).
 
     The queue is drained after the commit: if we crash in between, the leftover
     queue entries belong to an ended sale and nothing dispatches from it.
@@ -176,7 +178,7 @@ async def _end_sale(
     waiting = (
         await session.execute(
             update(User)
-            .where(User.sale_id == sale.id, User.state == "waiting")
+            .where(User.sale_id == sale.id, User.state.in_(("waiting", "browsing")))
             .values(state="rejected", reason=user_reason)
             .returning(User.id, User.queue_seq)
         )

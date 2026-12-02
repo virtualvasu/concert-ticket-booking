@@ -226,3 +226,14 @@ async def test_dispatch_skips_users_who_are_not_waiting(session, redis):
     holds = await _active_holds(session, sale.id)
 
     assert [h.user_id for h in holds] == [ids[1]]
+
+
+async def test_stop_baseline_sale_rejects_browsing_users(session, redis):
+    sale = await _started(session, mode="baseline")
+    ids = await _join(session, redis, sale, 3)
+    assert {(await _state(session, uid))[0] for uid in ids} == {"browsing"}
+
+    await stop_sale(session, redis, sale.id, T0 + _s(5))
+
+    for uid in ids:
+        assert await _state(session, uid) == ("rejected", "sale_stopped")
