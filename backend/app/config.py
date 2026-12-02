@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     payment_url: str = "http://payment:8001"
     admin_token: str = "admin"
     worker_interval_ms: int = 200
+    sim_target_url: str = "http://api:8000"  # where the crowd simulator sends its buyers
+    cors_origins: str = ""  # comma-separated; only needed when the frontend is hosted elsewhere
 
 
 @lru_cache

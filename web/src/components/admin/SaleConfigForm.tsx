@@ -14,18 +14,32 @@ interface Props {
   onChanged: () => void
 }
 
-const DEFAULT_SECTIONS: SaleConfig['sections'] = [
-  { name: 'VIP', rows: 2, seats_per_row: 25, price: 5000 },
-  { name: 'Gold', rows: 6, seats_per_row: 25, price: 3000 },
-  { name: 'Silver', rows: 12, seats_per_row: 25, price: 1500 },
-]
+const VENUES: Record<string, { label: string; sections: SaleConfig['sections'] }> = {
+  club: {
+    label: 'Club · 150 seats',
+    sections: [
+      { name: 'VIP', rows: 1, seats_per_row: 25, price: 5000 },
+      { name: 'Gold', rows: 2, seats_per_row: 25, price: 3000 },
+      { name: 'Silver', rows: 3, seats_per_row: 25, price: 1500 },
+    ],
+  },
+  arena: {
+    label: 'Arena · 500 seats',
+    sections: [
+      { name: 'VIP', rows: 2, seats_per_row: 25, price: 5000 },
+      { name: 'Gold', rows: 6, seats_per_row: 25, price: 3000 },
+      { name: 'Silver', rows: 12, seats_per_row: 25, price: 1500 },
+    ],
+  },
+}
 
 export function SaleConfigForm({ token, sale, onError, onChanged }: Props) {
   const [mode, setMode] = useState<Mode>('bucket')
   const [label, setLabel] = useState('')
+  const [venue, setVenue] = useState('club')
   const [perTick, setPerTick] = useState('10')
-  const [tickSeconds, setTickSeconds] = useState('10')
-  const [holdSeconds, setHoldSeconds] = useState('60')
+  const [tickSeconds, setTickSeconds] = useState('3')
+  const [holdSeconds, setHoldSeconds] = useState('20')
   const [attempts, setAttempts] = useState('3')
   const [busy, setBusy] = useState(false)
 
@@ -47,7 +61,7 @@ export function SaleConfigForm({ token, sale, onError, onChanged }: Props) {
       const created = await adminCreateSale(token, {
         mode,
         label,
-        sections: DEFAULT_SECTIONS,
+        sections: VENUES[venue].sections,
         seats_per_tick: Number(perTick),
         tick_seconds: Number(tickSeconds),
         hold_seconds: Number(holdSeconds),
@@ -70,7 +84,7 @@ export function SaleConfigForm({ token, sale, onError, onChanged }: Props) {
       <CardHeader>
         <CardTitle>Sale</CardTitle>
         <CardDescription>
-          {sale ? `Sale #${sale.sale_id} · ${sale.mode} · ${sale.status}` : 'No sale yet'} — new sales use 500 seats (VIP, Gold, Silver)
+          {sale ? `Sale #${sale.sale_id} · ${sale.mode} · ${sale.status}` : 'No sale yet'}
         </CardDescription>
       </CardHeader>
       <CardContent className="grid grid-cols-2 gap-3">
@@ -83,6 +97,21 @@ export function SaleConfigForm({ token, sale, onError, onChanged }: Props) {
             <SelectContent>
               <SelectItem value="bucket">bucket</SelectItem>
               <SelectItem value="baseline">baseline</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-1">
+          <Label>Venue</Label>
+          <Select value={venue} onValueChange={(v) => setVenue(v as string)}>
+            <SelectTrigger className="w-full" aria-label="Venue">
+              <SelectValue>{(v: string) => VENUES[v].label}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {Object.entries(VENUES).map(([k, v]) => (
+                <SelectItem key={k} value={k}>
+                  {v.label}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>

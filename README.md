@@ -6,7 +6,8 @@ successful payment. A second mode, `baseline`, lets everyone grab seats directly
 bucket's effect can be measured. The repository also holds a load generator and analysis
 scripts that turn a run into figures and tables.
 
-Course: Computer System Design, Booking theme, sub-theme 3. Design notes are in
+Course: Computer System Design, Booking theme, sub-theme 3.
+Team: Vasu Garg (12342330) and Kunal Sewal (12341270). Design notes are in
 [docs/design.md](docs/design.md), the build plan in [docs/implementation-plan.md](docs/implementation-plan.md).
 
 Rules the system keeps:
@@ -31,6 +32,8 @@ Rules the system keeps:
               ▲
               │
           worker (tick loop: release seats, dispatch offers, expire holds)
+
+          simulator (crowd of persona buyers, started from /admin) ──► api
 ```
 
 | Service | What it does |
@@ -38,6 +41,7 @@ Rules the system keeps:
 | `web` | Buyer page (`/`) and admin dashboard (`/admin`); nginx proxies `/api` to `api` |
 | `api` | Join queue, `/api/me`, pay, baseline grab, admin, stats, trace export |
 | `worker` | Every tick, releases `seats_per_tick` seats and offers them to the front of the queue; expires holds |
+| `simulator` | Runs crowds of simulated buyers (personas) launched from the admin dashboard |
 | `payment` | Mock gateway with configurable latency and failure rate |
 | `redis` | Queue (sorted set by join order) and per-second request counters |
 | `postgres` | Source of truth |
@@ -62,11 +66,44 @@ docker compose up --build
 From the admin page, create and start a sale, then open the buyer page in one or more tabs.
 The "demo" switch on the offer card forces a payment to fail.
 
+### Crowd simulator (from the admin page)
+
+The **Crowd simulator** card launches hundreds of simulated buyers against the running sale,
+with no terminal needed. Each buyer is one of seven personas:
+
+| Persona | Behaviour |
+|---|---|
+| Early bird | Any seat, pays within 1-4 s |
+| VIP superfan | VIP only, pays within 1-3 s |
+| Budget fan | Silver only, pays within 2-8 s |
+| Slow payer | Any seat, takes 10-25 s to pay (often longer than the hold) |
+| Window shopper | Walks away from 80 % of offers, so the hold expires |
+| Declined card | Every payment attempt is declined |
+| Refresh spammer | Polls 5 times a second, to show refreshing does not jump the queue |
+
+Pick how many of each, an arrival pattern (everyone at once, three waves, or a steady trickle)
+and a time window, then press **Launch crowd**. The simulated buyers go through the same HTTP API
+as the buyer page. Below the live charts the dashboard then shows, per persona, how many got a
+seat and of which ticket type, why the others did not (hold expired, payment failed, sold out),
+the median wait, and a strip plot of place in queue against outcome. Anyone who joins from the
+buyer page meanwhile appears as "Real buyers".
+
 Quick end-to-end check of the whole stack:
 
 ```bash
 bash scripts/smoke.sh        # prints SMOKE OK
 ```
+
+### Hosting
+
+The frontend is a static Vite build and can go on Vercel (`web/vercel.json` is ready: import the
+repository, set the root directory to `web`). The backend cannot: it needs long-running processes
+(the tick worker and the simulator), Postgres and Redis, which Vercel's serverless functions do not
+provide. Run the backend with Docker Compose on any VM, put HTTPS in front of port 8000 (Caddy or a
+Cloudflare tunnel), then:
+
+- on Vercel, set `VITE_API_BASE=https://<your-backend-host>` and redeploy;
+- in the backend `.env`, set `CORS_ORIGINS=https://<your-app>.vercel.app` and restart `api`.
 
 ### Deploying to another machine
 

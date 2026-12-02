@@ -70,12 +70,16 @@ export class ApiError extends Error {
   }
 }
 
+// Empty when the API is served from the same origin (nginx or the Vite dev proxy).
+// Set VITE_API_BASE at build time when the frontend is hosted elsewhere, e.g. on Vercel.
+export const API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/$/, '')
+
 async function request<T>(
   method: string,
   path: string,
   opts: { body?: unknown; headers?: Record<string, string> } = {},
 ): Promise<T> {
-  const res = await fetch(path, {
+  const res = await fetch(API_BASE + path, {
     method,
     headers: {
       ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
@@ -198,7 +202,7 @@ export const adminSetGateway = (token: string, cfg: GatewayConfig) =>
 
 /** Fetches the NDJSON trace with the admin header and saves it as a file. */
 export async function downloadTrace(token: string, saleId: number): Promise<void> {
-  const res = await fetch(`/api/admin/sales/${saleId}/trace`, { headers: admin(token) })
+  const res = await fetch(`${API_BASE}/api/admin/sales/${saleId}/trace`, { headers: admin(token) })
   if (!res.ok) throw new ApiError(res.status, res.statusText)
   const url = URL.createObjectURL(await res.blob())
   const a = document.createElement('a')
@@ -207,3 +211,65 @@ export async function downloadTrace(token: string, saleId: number): Promise<void
   a.click()
   URL.revokeObjectURL(url)
 }
+
+// ---- crowd simulator ---------------------------------------------------
+
+export interface Persona {
+  key: string
+  label: string
+  blurb: string
+  wants: string | null
+  pay_delay_s: [number, number]
+  abandon_prob: number
+  card_declines: boolean
+  poll_seconds: number
+  default_count: number
+}
+
+export type Arrival = 'rush' | 'waves' | 'trickle'
+
+export interface CrowdStatus {
+  state: 'idle' | 'queued' | 'running' | 'finished' | 'stopped' | 'timed_out' | 'failed' | 'interrupted'
+  job_id?: string
+  sale_id?: number
+  total?: number
+  launched?: number
+  finished?: number
+  arrival?: Arrival
+  spread_s?: number
+  counts?: Record<string, number>
+  error?: string
+}
+
+export interface CrowdGroup {
+  key: string
+  label: string
+  wants: string | null
+  users: number
+  booked: number
+  outcomes: Record<string, number>
+  wait_p50: number | null
+}
+
+export interface CrowdResults {
+  sale_id: number
+  mode: Mode
+  groups: CrowdGroup[]
+  points: { pos: number; persona: string; outcome: string }[]
+}
+
+export const adminPersonas = (token: string) =>
+  request<Persona[]>('GET', '/api/admin/crowd/personas', { headers: admin(token) })
+
+export const adminCrowd = (token: string) =>
+  request<{ status: CrowdStatus; results: CrowdResults | null }>('GET', '/api/admin/crowd', {
+    headers: admin(token),
+  })
+
+export const adminLaunchCrowd = (
+  token: string,
+  body: { counts: Record<string, number>; arrival: Arrival; spread_s: number },
+) => request<CrowdStatus>('POST', '/api/admin/crowd', { body, headers: admin(token) })
+
+export const adminStopCrowd = (token: string) =>
+  request<CrowdStatus>('POST', '/api/admin/crowd/stop', { headers: admin(token) })
