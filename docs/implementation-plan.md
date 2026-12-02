@@ -40,7 +40,7 @@
 ## File Structure
 
 ```
-docker-compose.yml               all services; dev ports: postgres 55432, redis 56379, api 8000, payment 8001, web 8080
+docker-compose.yml               all services; dev ports: postgres 15432, redis 16379, api 8000, payment 8001, web 8080
 .env.example
 requirements-dev.txt             union of all Python deps + pytest tools, for the local .venv
 pytest.ini                       asyncio_mode=auto, testpaths
@@ -108,9 +108,9 @@ README.md
   - `db.engine`, `db.SessionLocal: async_sessionmaker[AsyncSession]`, `async def init_db() -> None` (`Base.metadata.create_all`), `class Base(DeclarativeBase)`.
   - `redis_client.get_redis() -> redis.asyncio.Redis` (decode_responses=True).
   - `main.app: FastAPI`; `GET /api/health -> {"status": "ok", "db": true, "redis": true}`.
-  - conftest fixtures: `session` (AsyncSession, tables truncated before each test), `redis` (db 15, flushed before each test), `client` (`httpx.AsyncClient` on `ASGITransport(app)` with dependency overrides to the test session/redis). Tests read `TEST_DATABASE_URL` (default `postgresql+asyncpg://booking:booking@localhost:55432/booking_test`) and `TEST_REDIS_URL` (default `redis://localhost:56379/15`).
+  - conftest fixtures: `session` (AsyncSession, tables truncated before each test), `redis` (db 15, flushed before each test), `client` (`httpx.AsyncClient` on `ASGITransport(app)` with dependency overrides to the test session/redis). Tests read `TEST_DATABASE_URL` (default `postgresql+asyncpg://booking:booking@localhost:15432/booking_test`) and `TEST_REDIS_URL` (default `redis://localhost:16379/15`).
 
-- [ ] **Step 1:** Write `docker-compose.yml` with `postgres:16` (user/password/db `booking`, an init SQL that also creates `booking_test`, port `55432:5432`) and `redis:7` (port `56379:6379`), both with healthchecks. Create `.venv`, install `requirements-dev.txt`. Run `docker compose up -d postgres redis`. Expected: both healthy in `docker compose ps`.
+- [ ] **Step 1:** Write `docker-compose.yml` with `postgres:16` (user/password/db `booking`, an init SQL that also creates `booking_test`, port `15432:5432`) and `redis:7` (port `16379:6379`), both with healthchecks. Create `.venv`, install `requirements-dev.txt`. Run `docker compose up -d postgres redis`. Expected: both healthy in `docker compose ps`.
 - [ ] **Step 2: Write the failing test** `test_health_ok`: `GET /api/health` → 200 and body `{"status": "ok", "db": True, "redis": True}`.
 - [ ] **Step 3:** Run `pytest backend/tests/test_health.py -v`. Expected: FAIL (no app).
 - [ ] **Step 4:** Implement config, db, redis_client, main with the health route (runs `SELECT 1` and `PING`).

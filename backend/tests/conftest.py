@@ -8,9 +8,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL",
-    "postgresql+asyncpg://booking:booking@localhost:55432/booking_test",
+    "postgresql+asyncpg://booking:booking@localhost:15432/booking_test",
 )
-TEST_REDIS_URL = os.environ.get("TEST_REDIS_URL", "redis://localhost:56379/15")
+TEST_REDIS_URL = os.environ.get("TEST_REDIS_URL", "redis://localhost:16379/15")
 
 # Point the app at the test services *before* it is imported, and override (not
 # default) so a real DATABASE_URL in the environment can never be truncated.
