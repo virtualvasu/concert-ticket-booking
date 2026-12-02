@@ -515,6 +515,16 @@ and the automated tests and consistency checks described in Section~\ref{sec:met
 %% =====================================================================
 \appendix
 
+\section{Live Demo and Access}
+The deployed front end runs on a college lab machine and opens from the IIT Bhilai campus network:
+\begin{itemize}
+  \item Buyer page: \url{http://10.1.75.53:3285}
+  \item Admin dashboard: \url{http://10.1.75.53:3285/admin}
+  \item \textbf{Admin token: \texttt{admin}} (the dashboard asks for it on first visit)
+\end{itemize}
+The lab machine has one CPU core and 512\,MB of memory, so crowds launched from the dashboard should
+stay at about 100 buyers; the 400-buyer runs in this report were made on a laptop.
+
 \section{Source Code and Repository}
 Repository: \url{https://github.com/virtualvasu/concert-ticket-booking}.
 \texttt{backend/} (FastAPI API, worker, simulator, domain logic, tests), \texttt{web/} (React app,

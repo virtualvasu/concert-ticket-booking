@@ -12,6 +12,9 @@ Team: Vasu Garg (12342330) and Kunal Sewal (12341270). Design notes are in
 The final report is [report/report.pdf](report/report.pdf) (LaTeX source in `report/`) and a
 screen recording of the full flow is [submission/demo-video.mp4](submission/demo-video.mp4).
 
+Live demo (IIT Bhilai campus network): <http://10.1.75.53:3285>, admin dashboard at
+<http://10.1.75.53:3285/admin> with admin token `admin`.
+
 Rules the system keeps:
 
 - A seat is booked only after a successful payment; a failed or unfinished payment never books.
