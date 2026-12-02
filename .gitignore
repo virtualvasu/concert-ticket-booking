@@ -22,3 +22,12 @@ requirement-docs/
 .vscode/
 .idea/
 .DS_Store
+
+# LaTeX build files
+report/*.aux
+report/*.log
+report/*.out
+report/*.bbl
+report/*.blg
+report/*.fls
+report/*.fdb_latexmk

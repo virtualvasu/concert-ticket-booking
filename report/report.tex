@@ -1,0 +1,529 @@
+\documentclass[manuscript,screen,review]{acmart}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{ragged2e}
+\usepackage{float}
+
+% Custom column types
+\newcolumntype{L}{>{\RaggedRight\arraybackslash}X}
+\newcolumntype{C}{>{\Centering\arraybackslash}X}
+
+\AtBeginDocument{%
+  \providecommand\BibTeX{{Bib\TeX}}}
+
+\begin{document}
+
+%% =================== TITLE & AUTHOR BLOCK =========================
+\title{Concert Ticket Booking with a Leaky Bucket}
+\subtitle{Rate-controlled seat release, FIFO allocation and payment-gated booking, measured against a free-for-all baseline}
+
+\author{Vasu Garg (12342330)}
+\affiliation{%
+  \institution{Indian Institute of Technology Bhilai}
+  \city{Durg}
+  \country{India}}
+\email{vasug@iitbhilai.ac.in}
+
+\author{Kunal Sewal (12341270)}
+\affiliation{%
+  \institution{Indian Institute of Technology Bhilai}
+  \city{Durg}
+  \country{India}}
+
+\renewcommand{\shortauthors}{Garg and Sewal}
+
+%% =================== ABSTRACT ======================================
+\begin{abstract}
+Popular concerts sell out in minutes, and the moment tickets go on sale thousands of buyers
+arrive at once. A first-come, first-grab sale lets this surge hit the database and the payment
+gateway together, rewards whoever clicks fastest rather than whoever came first, and strands
+seats in abandoned checkouts. We built a working booking system in which seats are released at
+a fixed rate, $N$ seats every $T$ seconds (a leaky bucket), offered strictly in queue order
+(first-in, first-out within each ticket type), held for a bounded time $H$, and confirmed only
+after a successful payment. The system runs as six Docker containers (React frontend, FastAPI
+service, tick worker, crowd simulator, mock payment gateway, Redis and PostgreSQL). A
+\emph{baseline} mode on the same code releases every seat at once, so the effect of the bucket
+can be measured. A scenario-driven load generator and an admin-side crowd simulator with seven
+buyer personas drive the real API, and every state change is written to an event trace from
+which waiting time, allocation efficiency, fairness and surge metrics are computed. With 1,000
+users competing for 500 seats, the bucket cut the peak rate of seats handed out from 91 to 12 per
+second and peak payment attempts from 37 to 13 per second, raised the agreement between arrival
+order and booking order (Kendall~$\tau$) from 0.52 to 0.90, and reduced wasted holds from 13.8\,\%
+to 5.8\,\%, at the cost of a longer median wait (65.5\,s against 19.9\,s). Across all 18
+experiment runs there were no double bookings and no booking without a successful payment.
+\end{abstract}
+
+\keywords{leaky bucket, rate limiting, ticket booking, fairness, FIFO queue, load testing, consistency}
+
+\maketitle
+
+%% =====================================================================
+\section{Introduction}
+\label{sec:intro}
+Online ticket sales for popular events are a classic flash-crowd problem: demand is concentrated
+in the first seconds after a sale opens and far exceeds supply. A naive design that puts all seats
+on sale at once lets every buyer race for every seat. The race overloads the backend at the worst
+possible moment, gives an edge to automated clients, and produces many short-lived holds that end
+in failed or abandoned payments.
+
+This project, for the Booking theme (sub-theme~3, leaky-bucket-based booking) of the Computer
+System Design course, builds and measures a system that controls demand over time. Seats leave a
+locked inventory at a constant rate, the earliest waiting buyer is offered the next free seat, and
+a seat becomes \emph{sold} only after the payment gateway confirms the charge. The same code base
+can run as a free-for-all baseline, so every claim in this report comes from measurements of the
+real system under the same workloads. Section~\ref{sec:requirements} states the requirements,
+Sections~\ref{sec:architecture}--\ref{sec:implementation} describe the design and implementation,
+Section~\ref{sec:csd-themes} maps the work to course themes, and
+Sections~\ref{sec:results}--\ref{sec:discussion} report and discuss the results.
+
+\subsection{Motivation}
+Common mitigations each solve one part of the problem. Rate limiting at the API gateway protects
+servers but rejects users at random and says nothing about who gets a seat. A virtual waiting room
+preserves order but, if it releases everyone at once when the sale opens, simply moves the surge
+downstream. Payment-first designs avoid stranded seats but charge buyers who may then not get a
+seat. A leaky bucket on the \emph{inventory} combines the useful properties: the rate at which
+seats, and therefore checkouts, enter the system is fixed by configuration and independent of crowd
+size, while a queue decides who receives each released seat.
+
+\subsection{Scope of the Project}
+\textbf{In scope:} a single concert sale with a configurable seat map (VIP, Gold and Silver
+sections); a buyer web page (choose a ticket type, join the queue, follow one's position and the
+next-release countdown, pay through a mock checkout with an OTP step); an admin dashboard (create,
+start and stop sales; set $N$, $T$, $H$, the number of payment attempts and the gateway's failure
+rate and latency; launch simulated crowds; watch live charts, per-persona outcomes and consistency
+checks); a baseline mode; a reproducible load generator; analysis scripts; and automated tests.
+\textbf{Out of scope:} real payments, user accounts and passwords, choosing an exact seat on a seat
+map, several concurrent sales, and multi-machine deployment. Assumptions: one ticket per buyer, and
+payments are simulated by a mock gateway with configurable latency and failure probability.
+
+%% =====================================================================
+\section{Problem Statement and Requirements}
+\label{sec:requirements}
+Design a booking system that releases seats at a fixed rate, allocates each released seat to the
+first eligible buyer in the queue, and confirms a seat only after successful payment. Failed or
+incomplete payments must never produce a booking. Evaluate it under realistic surges on waiting
+time, seat-allocation efficiency and fairness. Table~\ref{tab:requirements} maps each functional
+requirement to its implementation.
+
+\begin{table}[htbp]
+  \caption{Functional requirements and their implementation}
+  \label{tab:requirements}
+  \small
+  \begin{tabularx}{\columnwidth}{@{}p{0.42\columnwidth}>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    \textbf{Requirement} & \textbf{Implementation / Evidence} \\
+    \midrule
+    Release seats at a fixed rate & Worker tick: $N$ seats \texttt{LOCKED}$\rightarrow$\texttt{AVAILABLE} every $T$ s (\texttt{domain/seats.py}) \\
+    Serve buyers in arrival order & Redis sorted set scored by an atomic join counter; dispatcher scans from the head (\texttt{domain/dispatcher.py}) \\
+    Ticket types (VIP, Gold, Silver) & Preference stored per buyer; round-robin release over sections; FIFO within each type \\
+    Confirm only after payment & Conditional \texttt{HELD}$\rightarrow$\texttt{SOLD} update after the gateway reports success (\texttt{payments/service.py}) \\
+    Failed or expired payment frees the seat & Seat returns to \texttt{AVAILABLE}; retries up to a limit; late success is refunded \\
+    Baseline for comparison & \texttt{baseline} mode: all seats available at start, direct grab, same payment rules \\
+    Measure the system under surges & Load generator, crowd simulator, event trace, analysis package (Section~\ref{sec:methodology}) \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Non-Functional Requirements}
+\textbf{Correctness under concurrency} (hard requirement): zero double bookings, zero bookings
+without a successful payment, and every successful charge ends in a booking or a recorded refund,
+under thousands of concurrent users. \textbf{Load smoothing}: the rate of offers and payment attempts
+must follow $N/T$ rather than the arrival rate. \textbf{Performance}: the tick loop runs every
+200\,ms, and the API answers buyer polls without errors at 1,000 concurrent users on one laptop.
+\textbf{Availability}: a crash of the worker or simulator must not corrupt state; the API is stateless
+and runs as four processes. \textbf{Usability}: the buyer always sees their position, the next release
+time and a hold timer. \textbf{Reproducibility}: seeded scenarios and a full trace per run.
+\textbf{Security}: admin routes require a token, and buyers can act only on their own holds.
+\textbf{Portability}: the whole stack starts with one \texttt{docker compose up}.
+
+%% =====================================================================
+\section{System Architecture and High-Level Design}
+\label{sec:architecture}
+Figure~\ref{fig:architecture} shows the system. Browsers talk to one origin: \textbf{nginx} serves
+the single-page app and reverse-proxies \texttt{/api}. The \textbf{API} (FastAPI, four Uvicorn
+workers) is stateless: it records joins, answers status polls, runs the payment flow and serves the
+admin endpoints. The \textbf{worker} is the leaky bucket: every 200\,ms it releases seats when a tick
+is due, expires lapsed holds, dispatches offers and ends the sale when every seat is sold. The
+\textbf{simulator} runs crowds of persona-driven buyers queued from the admin dashboard; it uses the
+public HTTP API, exactly like a browser. The \textbf{payment} service is a mock gateway with
+configurable latency and failure rate that de-duplicates charges by idempotency key.
+\textbf{Redis} holds hot state (queue, join counter, ticket-type preferences, request counters,
+simulator jobs) and \textbf{PostgreSQL} is the source of truth for seats, holds, payments, bookings
+and the append-only event log.
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=0.78\linewidth]{figures/architecture}
+  \caption{High-level system architecture. Six application containers plus PostgreSQL and Redis run under Docker Compose.}
+  \label{fig:architecture}
+  \Description{Boxes for buyer, admin and simulated buyers on top, an nginx web tier, a FastAPI API
+  connected to a mock payment gateway, Redis and PostgreSQL below it, and the worker at the bottom
+  that releases seats, expires holds and dispatches offers.}
+\end{figure}
+
+\subsection{Technology Stack}
+Python 3.12 with FastAPI, SQLAlchemy 2 (async, asyncpg) and \texttt{redis-py} for the API, worker
+and simulator; PostgreSQL~16; Redis~7; React~19 with TypeScript, Vite, Tailwind CSS, shadcn/ui and
+Recharts for the frontend; nginx; httpx and asyncio for the load generator; pandas, SciPy and
+Matplotlib for analysis; pytest for tests; Docker Compose for deployment. Python was used
+end-to-end so the backend, load generator and analysis share one language. Redis serves the queue
+because sorted sets give $O(\log n)$ ordered inserts and atomic counters; PostgreSQL provides the
+transactions and unique constraints the correctness rules depend on. We considered a discrete-event
+simulator instead of a real system, but rejected it: it could not demonstrate behaviour under real
+concurrency or support a live demo.
+
+%% =====================================================================
+\section{Methodology}
+\label{sec:methodology}
+\textbf{Seat life cycle.} Each seat is \texttt{LOCKED}, \texttt{AVAILABLE}, \texttt{HELD} or
+\texttt{SOLD} (Figure~\ref{fig:lifecycle}). A sale is parameterised by the release batch $N$, the tick
+interval $T$, the hold window $H$, the maximum payment attempts per hold, and the seat map.
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=0.36\linewidth]{figures/seat-lifecycle}
+  \caption{Seat life cycle. Only the bucket moves seats out of \texttt{LOCKED}; only a confirmed payment moves a seat to \texttt{SOLD}.}
+  \label{fig:lifecycle}
+  \Description{Four states in a column: LOCKED, AVAILABLE, HELD, SOLD, with a dashed arrow from HELD back to AVAILABLE for failed payments and expired holds.}
+\end{figure}
+
+\textbf{The algorithm.} On every pass of the worker loop (every 200\,ms):
+(1)~\emph{Release.} If $t \ge t_{\text{next}}$, select $N$ \texttt{LOCKED} seats, taking the best
+remaining seat of each section in turn (a window function \texttt{row\_number()} partitioned by
+section), set them \texttt{AVAILABLE}, and advance $t_{\text{next}} \leftarrow t_{\text{next}}+T$.
+Unused available seats carry over; they do not leak away.
+(2)~\emph{Expire.} Every active hold with $t > t_{\text{expires}}$ becomes \texttt{expired}; its
+seat returns to \texttt{AVAILABLE} and its buyer leaves the queue.
+(3)~\emph{Dispatch.} While seats are available, scan the queue from the head in batches of 200. A
+waiting buyer with no preference takes the best available seat; a buyer who chose a ticket type
+takes the best available seat of that type, or keeps their place if none is free. Each offer is a
+hold that expires at $t+H$. So order is strict FIFO within each ticket type.
+(4)~\emph{End.} When every seat is \texttt{SOLD}, the sale ends and remaining buyers are told
+it is sold out. The offer rate is therefore bounded by $N/T$ plus the rate of recycled holds,
+independent of how many buyers arrive, and the payment gateway sees checkouts at that rate.
+
+\textbf{Payment.} \texttt{POST /api/pay} checks that the hold belongs to the caller and is active,
+records an attempt with an idempotency key, calls the gateway, and then, in one transaction,
+conditionally updates the hold to \texttt{paid} and the seat \texttt{HELD}$\rightarrow$\texttt{SOLD}
+and inserts the booking. A failure leaves the hold active until the attempt limit, after which the
+seat is released. A charge that succeeds after the hold expired is refunded.
+
+\subsection{Data Collection and Preparation}
+All data are produced by running the real system. Workloads come from two sources: YAML scenario
+files for the command-line load generator (arrival pattern \emph{spike}, \emph{Poisson} or
+\emph{waves}; behaviour such as time to pay and abandonment probability; sale and gateway settings;
+a random seed), and the admin crowd simulator with seven personas (Table~\ref{tab:personas}). Each
+run stores the scenario, the server trace exported from the \texttt{events} table
+(\texttt{trace.jsonl}, one JSON object per state change with a UTC timestamp), the client log
+(\texttt{client.jsonl}, every request's endpoint, status and latency) and the consistency counts.
+The analysis loads these into pandas, converts timestamps to seconds since the sale started, and
+derives one row per user (join, first offer, booking or rejection). Users who never reached a
+terminal state when a run was stopped are kept and labelled \emph{never served}.
+
+\subsection{Analysis / Processing Method}
+\textbf{Waiting time}: join$\rightarrow$offer and join$\rightarrow$booking (median, p95, CDF).
+\textbf{Allocation efficiency}: sold ratio, time to sell out, mean seat idle time (from a seat becoming
+free to its next offer), and the wasted-hold ratio (offers not ending in a booking).
+\textbf{Fairness}: Kendall's~$\tau$ between join time and booking time among booked users
+(1 means bookings follow arrival order), Jain's index on waits, and booking success by arrival decile.
+\textbf{Surge}: peak and mean requests per second, peak offers and payment attempts per second,
+p95 client latency and error rate.
+Six experiment groups (18 runs, 1,000 users and 500 seats unless varied, 10\,\% payment failures,
+300$\pm$200\,ms gateway latency, $H=30$\,s) compare bucket and baseline, vary the release
+granularity at a fixed 5 seats/s, sweep the release rate, the failure rate and the hold window,
+and scale from 1,000 to 10,000 users.
+
+\subsection{Integration and Validation}
+Correctness is checked at three levels. (i)~98 automated tests (pytest) cover the state machine, the
+queue, the dispatcher including ticket types, the payment flow with forced failures and late
+success, the admin and crowd APIs, the load generator and the metric functions. Concurrency tests
+run 200 parallel hold attempts and 20 parallel confirmations of one hold and assert that no seat
+is shared and exactly one confirmation wins. (ii)~Four invariants are computed with SQL after every run and shown live on the dashboard:
+double bookings, bookings without a successful payment, successful charges with neither booking nor
+refund, and sold seats without a booking. All must be 0. The load generator exits with an error if
+any is not. (iii)~A smoke script runs a small scenario end to end against the deployed stack.
+
+%% =====================================================================
+\section{Implementation}
+\label{sec:implementation}
+
+\subsection{Backend and API Design}
+The backend is split into a thin HTTP layer (\texttt{api/}), a domain layer (\texttt{domain/}: sale,
+seats, queue, dispatcher, users), the payment service and client, and the simulator (\texttt{sim/}).
+Every domain function runs and commits its own transaction, and every state change is guarded by a
+conditional \texttt{UPDATE} (for example \texttt{WHERE status='AVAILABLE'}) or
+\texttt{SELECT \ldots{} FOR UPDATE SKIP LOCKED}, so concurrent workers or API processes cannot
+double-assign a seat. Buyers are identified by an opaque id returned at join and sent in an
+\texttt{X-User-Id} header; admin routes require \texttt{X-Admin-Token} (compared in constant time).
+Input is validated with Pydantic; conflicts return 409, unknown users 401, and foreign holds 403.
+Table~\ref{tab:interfaces} lists the main endpoints.
+
+\begin{table}[htbp]
+  \caption{Interfaces and service endpoints}
+  \label{tab:interfaces}
+  \small
+  \begin{tabularx}{\columnwidth}{@{}p{0.38\columnwidth}>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    \textbf{Method / Interface} & \textbf{Purpose} \\
+    \midrule
+    \texttt{GET /api/sale} & Sale status, seats per state, ticket types, next release time \\
+    \texttt{POST /api/queue/join} & Join with a name and ticket type; returns user id and position \\
+    \texttt{GET /api/me} & Buyer state, position, people ahead, current offer or booking \\
+    \texttt{POST /api/pay} & Pay for a hold with an idempotency key \\
+    \texttt{POST /api/baseline/grab} & Baseline mode: take the best available seat directly \\
+    \texttt{POST /api/admin/sales}, \texttt{\ldots/\{id\}/start}, \texttt{\ldots/stop} & Create, start and stop a sale \\
+    \texttt{GET /api/admin/stats} & Live counters and per-second time series \\
+    \texttt{GET /api/admin/sales/\{id\}/trace} & Event trace export (NDJSON) \\
+    \texttt{GET /api/admin/sales/\{id\}/consistency} & The four invariant counts \\
+    \texttt{GET|PUT /api/admin/gateway} & Mock gateway failure rate and latency \\
+    \texttt{POST|GET /api/admin/crowd}, \texttt{\ldots/stop} & Launch, stop and read a crowd's per-persona results \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Frontend and Visualization}
+The React single-page app has two routes (Figure~\ref{fig:ui}). The \textbf{buyer page} shows the
+seats left per ticket type, then the buyer's queue position, people ahead and a live countdown to
+the next release, then the held seat with a hold timer and a mock checkout with an OTP step, and
+finally the booking or the reason for losing the seat. Clocks are corrected against the server time
+so countdowns agree across browsers. The \textbf{admin dashboard} polls once a second and shows seat
+counts, waiting-time percentiles, three live charts (seat states, request and payment-attempt rate,
+offers and bookings per second), the sale and gateway forms, the consistency panel, and the crowd
+simulator: per-persona counts, an arrival pattern and a time window, followed by a stacked bar chart
+of outcomes per persona, a strip plot of place in queue against outcome, and a summary table.
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=0.27\linewidth]{figures/ui-buyer}\hfill
+  \includegraphics[width=0.71\linewidth]{figures/ui-admin}
+  \caption{Left: buyer page with a held Gold seat and the OTP checkout. Right: admin dashboard after a 400-buyer crowd, showing the outcome per persona and place in queue against outcome.}
+  \label{fig:ui}
+  \Description{A buyer card showing a reserved seat with a countdown and OTP field, and an admin
+  dashboard with a stacked horizontal bar chart per persona and a dot plot of queue position by persona.}
+\end{figure}
+
+\subsection{Database and Storage}
+PostgreSQL holds seven tables: \texttt{sales} (configuration and status), \texttt{seats} (section, row,
+number, price, rank, status), \texttt{users}, \texttt{holds} (seat, user, expiry, attempts),
+\texttt{payments} (unique idempotency key, gateway reference, status), \texttt{bookings} with
+\texttt{UNIQUE(sale\_id, seat\_id)}, and \texttt{events}, the append-only trace. A composite index on
+\texttt{seats(sale\_id, status, rank)} serves the two hot queries (next seats to release, best available
+seat), and \texttt{events(sale\_id, ts)} serves the per-second charts. Redis keys are
+\texttt{queue:\{sale\}} (sorted set), \texttt{queue\_seq:\{sale\}} (counter), \texttt{pref:\{sale\}}
+(hash of ticket-type choices), \texttt{rps:\{second\}} (request counters with a 300\,s expiry) and
+\texttt{crowd:*} (simulator jobs and status). Redis state can be lost without breaking any invariant:
+the database decides who holds and owns each seat.
+
+%% =====================================================================
+\section{CSD Themes and Topics Applied in the Project}
+\label{sec:csd-themes}
+Table~\ref{tab:csd-themes} maps course themes to where they appear in the project.
+
+\begin{table*}[t]
+  \caption{Mapping of relevant themes and topics to their use in the project}
+  \label{tab:csd-themes}
+  \footnotesize
+  \setlength{\tabcolsep}{5pt}
+  \renewcommand{\arraystretch}{1.25}
+
+  \begin{tabularx}{\textwidth}{@{}
+    p{0.17\textwidth}
+    p{0.27\textwidth}
+    X
+    @{}}
+    \toprule
+    \textbf{Theme / Topic} &
+    \textbf{Where Used in the Project} &
+    \textbf{Justification / Design Rationale} \\
+    \midrule
+    Rate limiting / traffic shaping & Leaky-bucket seat release in the worker & Caps offers and checkouts at $N/T$ regardless of the crowd; the core of the sub-theme \\
+    API Design & REST endpoints, Pydantic schemas, idempotent \texttt{/pay} & Polling over plain HTTP keeps clients simple; idempotency keys make retries safe \\
+    Load Balancing & nginx proxy to four Uvicorn worker processes & The stateless API scales horizontally; all shared state lives in Redis and PostgreSQL \\
+    Caching / in-memory state & Redis queue, counters, preferences & $O(\log n)$ ordered queue and atomic counters off the database's critical path \\
+    Database Indexing & \texttt{seats(sale\_id,status,rank)}, \texttt{events(sale\_id,ts)} & Release and best-seat queries become index range scans \\
+    Concurrency / Asynchronous Processing & asyncio services; \texttt{FOR UPDATE SKIP LOCKED}; conditional updates & Many concurrent requests without double assignment; a separate tick loop \\
+    Microservices vs. Monolith & One code base, separate API, worker, simulator and gateway processes & Independent scaling and failure isolation without a microservice per table \\
+    Design Patterns & State machine (seats, holds), producer--consumer (crowd jobs), repository-style domain layer & Every transition is explicit and testable \\
+    Authentication / Authorization & Admin token; per-user id on buyer routes & Admin actions are protected; buyers can only pay for their own hold \\
+    Containerization / Deployment & Docker Compose; static frontend deployable to Vercel & One command reproduces the stack; the frontend can be hosted separately \\
+    Error Handling and Resilience & Payment retries, hold expiry, refunds, idempotency & No path leaves money charged without a seat or a refund \\
+    Algorithms and Complexity & Round-robin release, FIFO dispatch with bounded scan & $O(N)$ release per tick; dispatch scans at most 200 queue entries per pass \\
+    Testing Strategy & 98 pytest tests, concurrency tests, invariant checks per run & Correctness is shown under real concurrency, not only in unit tests \\
+    Version Control / CI-CD & Git with feature commits; smoke script & Each feature is one reviewable commit; the smoke run checks the deployed stack \\
+    \bottomrule
+  \end{tabularx}
+\end{table*}
+
+The three most significant themes are rate limiting, concurrency control and asynchronous
+processing. \emph{Rate limiting} is applied to inventory rather than to requests. Request-level
+limiting would reject buyers at random, whereas limiting the seat supply keeps every buyer
+in the queue and makes the downstream rate a design parameter. \emph{Concurrency control} relies on
+the database rather than on locks in application memory: conditional updates and a unique
+constraint keep the invariants true even if several API processes or a restarted worker act at once.
+We considered optimistic version columns and Redis locks, and chose conditional SQL updates
+because they are atomic and need no cleanup after a crash. \emph{Asynchronous processing} separates
+time-driven work (the worker) and load generation (the simulator) from request handling, so a large
+crowd cannot slow the tick loop that defines the release rate.
+
+%% =====================================================================
+\section{Results and Evaluation}
+\label{sec:results}
+\textbf{Bucket against baseline.} Table~\ref{tab:exp1} and Figure~\ref{fig:results} compare the two
+modes with 1,000 users arriving within 10\,s for 500 seats ($N=10$, $T=2$\,s, $H=30$\,s). In
+baseline mode 91 seats per second were handed out at the start, payment attempts peaked at 37 per
+second, and 4,062 grab requests failed. The bucket held offers at its configured 5 seats per second
+(peak 12 within one second, when recycled holds coincide with a release) and payment attempts at 13
+per second. Booking order followed arrival order much more closely ($\tau=0.90$ against 0.52): with
+the bucket the first five arrival deciles got a seat 92--96\,\% of the time and the last four never,
+while in baseline mode the last five deciles still won 14--31\,\% of the time, mostly from expired holds.
+The cost is time: the median buyer waited 65.5\,s instead of 19.9\,s, and the sale took 139\,s
+instead of 82\,s.
+
+\begin{table}[htbp]
+  \caption{Experiment 1: baseline against leaky bucket (1,000 users, 500 seats)}
+  \label{tab:exp1}
+  \small
+  \begin{tabular}{@{}lrr@{}}
+    \toprule
+    \textbf{Metric} & \textbf{Baseline} & \textbf{Bucket} \\
+    \midrule
+    Seats sold & 500 & 500 \\
+    Time to sell out (s) & 81.6 & 139.2 \\
+    Peak seats handed out per second & 91 & 12 \\
+    Peak payment attempts per second & 37 & 13 \\
+    Failed grab requests & 4,062 & 0 \\
+    Wasted holds & 13.8\,\% & 5.8\,\% \\
+    Mean seat idle time (s) & 2.94 & 0.00 \\
+    Wait to booking, median / p95 (s) & 19.9 / 41.8 & 65.5 / 100.1 \\
+    Kendall $\tau$ (arrival vs.\ booking order) & 0.52 & 0.90 \\
+    Jain's index on waits & 0.81 & 0.85 \\
+    Consistency violations & 0 & 0 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=0.92\linewidth]{figures/surge}
+  \caption{Seats handed out and payment attempts per second, experiment 1. Baseline bursts at the start; the bucket stays near $N/T$.}
+  \label{fig:results}
+  \Description{Two line charts over about 140 seconds. Baseline peaks at 91 holds per second and 37 payment attempts per second early on; the bucket stays at about 5 to 12 per second throughout.}
+\end{figure}
+
+\textbf{Parameter sweeps} (Table~\ref{tab:sweeps}). At a fixed 5 seats/s, finer granularity
+($N=1$, $T=0.2$\,s) gave fewer wasted holds (6.4\,\% against 16.4\,\%) and a lower p95 latency than
+coarse batches ($N=50$, $T=10$\,s), because coarse batches arrive as small surges. A faster release
+rate shortens waits (median 135.9\,s at 2 seats/s, 27.5\,s at 25 seats/s) but weakens ordering
+($\tau$ 0.95 to 0.65) as more offers overlap. The hold window matters most: at $H=10$\,s most holds
+lapsed before slow payers finished and only 217 seats sold before the simulated users gave up; at
+$H=60$\,s wasted holds fell to 4.9\,\% but selling out took 203\,s. Every run in every group kept all
+four invariants at 0.
+
+\begin{table}[htbp]
+  \caption{Selected parameter sweeps (1,000 users, 500 seats unless stated)}
+  \label{tab:sweeps}
+  \small
+  \begin{tabular}{@{}llrrrr@{}}
+    \toprule
+    \textbf{Group} & \textbf{Setting} & \textbf{Sell-out (s)} & \textbf{Median wait (s)} & \textbf{Wasted holds} & \textbf{$\tau$} \\
+    \midrule
+    Granularity & $N{=}1$, $T{=}0.2$ & 144.5 & 64.5 & 6.4\,\% & 0.90 \\
+     & $N{=}10$, $T{=}2$ & 140.9 & 64.5 & 11.8\,\% & 0.88 \\
+     & $N{=}50$, $T{=}10$ & 154.8 & 64.8 & 16.4\,\% & 0.87 \\
+    Release rate & 2 seats/s & 277.9 & 135.9 & 9.3\,\% & 0.95 \\
+     & 10 seats/s & 92.5 & 46.2 & 16.4\,\% & 0.79 \\
+     & 25 seats/s & 86.1 & 27.5 & 15.0\,\% & 0.65 \\
+    Hold window & $H{=}10$\,s & -- (217 sold) & 46.0 & 78.3\,\% & 0.88 \\
+     & $H{=}60$\,s & 203.2 & 71.0 & 4.9\,\% & 0.80 \\
+    Scale & 5,000 users & 796.6 & 105.9 & 87.1\,\% & 0.98 \\
+     & 10,000 users & -- (492 sold) & 123.8 & 83.5\,\% & 0.96 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\textbf{Personas.} Table~\ref{tab:personas} shows one live run from the admin dashboard: 400
+simulated buyers arriving within 5\,s for 150 seats ($N=10$, $T=3$\,s, $H=20$\,s), plus one real
+buyer who joined in the browser behind the crowd (place 303) and found the sale sold out. Persona
+behaviour shows up directly in the outcome mix. Buyers who wanted VIP received only VIP seats, and
+only as many as the section holds. No buyer with a declined card got a seat: half used up their
+three attempts and the rest reached the front after sell-out. Slow payers and window shoppers lost
+36 holds to expiry, and each of those seats passed to the next buyer. Polling five times a second
+gave refresh spammers no advantage (48\,\% got a seat, against 60\,\% of early birds).
+
+\begin{table}[htbp]
+  \caption{Live crowd run from the admin dashboard (bucket mode, 150 seats)}
+  \label{tab:personas}
+  \small
+  \begin{tabular}{@{}lp{0.30\columnwidth}rrrrr@{}}
+    \toprule
+    \textbf{Persona} & \textbf{Behaviour} & \textbf{Buyers} & \textbf{Seats (V/G/S)} & \textbf{Expired} & \textbf{Pay failed} & \textbf{Median wait} \\
+    \midrule
+    Early bird & Any seat, pays in 1--4\,s & 80 & 6/28/14 & 2 & 0 & 27.1\,s \\
+    VIP superfan & VIP only, pays in 1--3\,s & 60 & 16/0/0 & 0 & 0 & 22.6\,s \\
+    Budget fan & Silver only, pays in 2--8\,s & 100 & 0/0/51 & 2 & 0 & 22.3\,s \\
+    Slow payer & Any seat, pays in 10--25\,s & 50 & 1/8/3 & 18 & 0 & 29.6\,s \\
+    Window shopper & Any seat, abandons 80\,\% of holds & 40 & 0/4/0 & 18 & 0 & 23.0\,s \\
+    Declined card & Any seat, card always declined & 30 & 0/0/0 & 0 & 15 & -- \\
+    Refresh spammer & Any seat, polls every 0.2\,s & 40 & 2/10/7 & 0 & 0 & 22.0\,s \\
+    Real buyer & Joined in the browser after the crowd & 1 & 0/0/0 & 0 & 0 & -- \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Performance}
+All measurements ran on one laptop (8 cores, 16\,GB RAM) hosting every container and the load
+generator. At 1,000 users the API served 150--200 requests/s on average with peaks of 340/s and no
+server errors (error rate below 0.01\,\% in every run). Client-side p95 latency was 7--10\,s in
+experiment 1, which mostly reflects the single-process load generator and the database sharing the
+same CPUs; in a first 5,000-user trial the generator alone used a full core. At 5,000 users the sale still sold
+out with $\tau=0.98$ but took 797\,s, and at 10,000 users it reached the 900\,s cap with 492 of 500
+seats sold. That is where this laptop saturates, not a limit of the design, since the bucket fixes
+the downstream rate.
+
+%% =====================================================================
+\section{Discussion and Limitations}
+\label{sec:discussion}
+The leaky bucket does what it is meant to do: it converts an arrival surge into a steady, configurable
+flow of offers and payments, serves buyers in order, and wastes fewer holds, while the database-level
+guards kept the system consistent in every run. The main trade-off is waiting time. Choosing $N/T$ is a
+policy decision between how long buyers wait and how much load the payment provider must absorb.
+Finer release granularity is almost free and should be the default. Hold windows below the typical
+time to pay are harmful.
+
+\textbf{Limitations.} All services and the load generator share one machine, so absolute latencies at
+5,000 and more users measure the laptop rather than the design. The payment gateway is simulated,
+with independent failures. Users are anonymous, so the design does not stop one person from joining
+many times; a real deployment needs accounts or verified phone numbers. Buyers poll once a second
+instead of receiving pushed updates, which adds load at large scale. The queue lives in a single Redis
+instance without replication. Ordering is strict only within each ticket type: a buyer who wants a
+sold-out-soon type may wait while later buyers of other types are served.
+
+\textbf{Future work.} Server-sent events instead of polling; an adaptive release rate driven by
+payment-gateway latency; per-user limits based on verified identity; running the load generator on
+separate machines; and replicated Redis with persistence for the queue.
+
+%% =====================================================================
+\section{AI Tool Usage Declaration}
+\label{sec:ai-usage}
+AI coding assistants were used during this project for parts of the implementation, test writing,
+debugging, documentation, figure scripts, the demo video automation and the drafting and editing of
+this report. The authors specified the design and the evaluation plan, reviewed and modified the
+generated code, ran every experiment, and checked the reported numbers against the recorded traces
+and the automated tests and consistency checks described in Section~\ref{sec:methodology}.
+
+%% =====================================================================
+\appendix
+
+\section{Source Code and Repository}
+Repository: \url{https://github.com/virtualvasu/concert-ticket-booking}.
+\texttt{backend/} (FastAPI API, worker, simulator, domain logic, tests), \texttt{web/} (React app,
+nginx config, \texttt{vercel.json}), \texttt{payment\_mock/} (gateway), \texttt{loadgen/} (load
+generator and scenarios), \texttt{analysis/} (metrics and figures), \texttt{scripts/} (smoke test,
+experiment runner), \texttt{docs/} (design notes and diagrams), \texttt{report/} (this report).
+To run, copy \texttt{.env.example} to \texttt{.env} and start \texttt{docker compose up --build}; then open
+\texttt{http://localhost:8080} for the buyer page and \texttt{/admin} for the dashboard (token \texttt{admin}).
+Experiments: \texttt{bash scripts/run\_experiments.sh}; figures: \texttt{python -m analysis.report}.
+
+\end{document}
+\endinput

@@ -9,6 +9,8 @@ scripts that turn a run into figures and tables.
 Course: Computer System Design, Booking theme, sub-theme 3.
 Team: Vasu Garg (12342330) and Kunal Sewal (12341270). Design notes are in
 [docs/design.md](docs/design.md), the build plan in [docs/implementation-plan.md](docs/implementation-plan.md).
+The final report is [report/report.pdf](report/report.pdf) (LaTeX source in `report/`) and a
+screen recording of the full flow is [submission/demo-video.mp4](submission/demo-video.mp4).
 
 Rules the system keeps:
 
@@ -199,4 +201,6 @@ loadgen/       scenario-driven load generator
 analysis/      metrics, figures and report CLI
 scripts/       smoke.sh, run_experiments.sh
 docs/          design and implementation plan
+report/        final report (ACM template) and its figures
+submission/    report PDF and demo video
 ```
