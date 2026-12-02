@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 540" width="760" height="540">
+  <defs>
+    <style>
+      text { font-family: Helvetica, Arial, "Liberation Sans", sans-serif; fill: #1e293b; }
+      .title { font-size: 26px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 14px; fill: #64748b; }
+      .h { font-size: 16.5px; font-weight: 700; fill: #0f172a; }
+      .d { font-size: 13.5px; fill: #64748b; }
+      .m { font-family: "DejaVu Sans Mono", Menlo, Consolas, monospace; font-size: 12.5px; fill: #475569; }
+    </style>
+    <symbol id="ok" viewBox="0 0 28 28">
+      <circle cx="14" cy="14" r="13" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+      <path d="M8,14.5 L12.3,18.5 L20,10" stroke="#059669" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+  </defs>
+
+  <rect width="760" height="540" fill="#ffffff"/>
+
+  <text x="40" y="56" class="title">Correctness Guarantees</text>
+  <text x="40" y="82" class="subtitle">Rules the system keeps under any load.</text>
+
+  <use href="#ok" x="40" y="114" width="28" height="28"/>
+  <text x="84" y="128" class="h">A seat is booked only after a successful payment</text>
+  <text x="84" y="149" class="d">A failed or unfinished payment never creates a booking</text>
+
+  <use href="#ok" x="40" y="184" width="28" height="28"/>
+  <text x="84" y="198" class="h">No seat is ever sold twice</text>
+  <text x="84" y="219" class="d">Enforced by the database: <tspan class="m">UNIQUE (sale_id, seat_id)</tspan> on bookings</text>
+
+  <use href="#ok" x="40" y="254" width="28" height="28"/>
+  <text x="84" y="268" class="h">Every charge ends as a booking or a refund</text>
+  <text x="84" y="289" class="d">A payment that succeeds after the hold expired is refunded</text>
+
+  <use href="#ok" x="40" y="324" width="28" height="28"/>
+  <text x="84" y="338" class="h">A retry never charges twice</text>
+  <text x="84" y="359" class="d">Every payment request carries an idempotency key</text>
+
+  <use href="#ok" x="40" y="394" width="28" height="28"/>
+  <text x="84" y="408" class="h">First come, first served</text>
+  <text x="84" y="429" class="d">Seats are offered strictly in queue (join) order</text>
+
+  <line x1="40" y1="466" x2="720" y2="466" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text x="40" y="498" class="d">Verified after every run: <tspan font-weight="700" fill="#047857">0 violations across all 19 experiment runs</tspan></text>
+</svg>

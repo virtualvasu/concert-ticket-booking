@@ -35,14 +35,15 @@ async def _seat(session, seat_id: int) -> Seat:
     return await session.get(Seat, seat_id)
 
 
-async def test_release_takes_lowest_rank_first(session):
+async def test_release_round_robins_sections_best_first(session):
+    # sections: VIP ranks 1-50, Gold 51-200, Silver 201-500
     sale = await _sale(session)
     ids = await release_seats(session, sale.id, 10, NOW)
 
     ranks = sorted(
         (await session.execute(select(Seat.rank).where(Seat.id.in_(ids)))).scalars()
     )
-    assert ranks == list(range(1, 11))
+    assert ranks == [1, 2, 3, 4, 51, 52, 53, 201, 202, 203]
     counts = await seat_counts(session, sale.id)
     assert counts["AVAILABLE"] == 10
     assert counts["LOCKED"] == 490
@@ -74,7 +75,7 @@ async def test_hold_best_available_takes_rank_order(session):
         seat = await session.get(Seat, h.seat_id)
         assert seat.status == "HELD"
         ranks.append(seat.rank)
-    assert ranks == [1, 2, 3]
+    assert ranks == [1, 51, 201]  # one released seat per section, best rank first
     assert holds[0].expires_at == NOW + timedelta(seconds=60)
     user = await session.get(User, "u0")
     await session.refresh(user)
@@ -197,3 +198,15 @@ async def test_concurrent_confirms_book_once(session, test_engine):
     results = await asyncio.gather(*(attempt() for _ in range(20)))
     assert sum(1 for r in results if r is not None) == 1
     assert (await session.execute(select(func.count()).select_from(Booking))).scalar_one() == 1
+
+
+async def test_hold_best_available_respects_ticket_type(session):
+    sale = await _sale(session)
+    await release_seats(session, sale.id, 3, NOW)  # one VIP, one Gold, one Silver
+    uid = await _user(session, sale.id, "silver_fan")
+    hold = await hold_best_available(session, sale, uid, NOW, section="Silver")
+    seat = await session.get(Seat, hold.seat_id)
+    assert (seat.section, seat.rank) == ("Silver", 201)
+
+    other = await _user(session, sale.id, "second_silver_fan")
+    assert await hold_best_available(session, sale, other, NOW, section="Silver") is None

@@ -1,8 +1,9 @@
 const KEY = 'concert.userId'
 
+// sessionStorage is per tab, so each tab is its own buyer (survives a reload, not a new tab).
 export function loadUserId(): string | null {
   try {
-    return localStorage.getItem(KEY)
+    return sessionStorage.getItem(KEY)
   } catch {
     return null
   }
@@ -10,8 +11,8 @@ export function loadUserId(): string | null {
 
 export function saveUserId(id: string | null): void {
   try {
-    if (id) localStorage.setItem(KEY, id)
-    else localStorage.removeItem(KEY)
+    if (id) sessionStorage.setItem(KEY, id)
+    else sessionStorage.removeItem(KEY)
   } catch {
     /* storage unavailable: the page still works for this tab */
   }

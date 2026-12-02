@@ -11,14 +11,18 @@ from app.domain.sale import end_if_sold_out, get_current_sale
 from app.domain.seats import expire_holds, hold_best_available, release_seats
 from app.models import Sale, Seat, User
 
+SCAN_LIMIT = 200  # queue entries looked at per pass, so one tick stays bounded
+
 
 async def dispatch_offers(
     session: AsyncSession, queue: QueueStore, sale: Sale, now: datetime
 ) -> int:
-    """Offer AVAILABLE seats to waiting users strictly in queue order.
+    """Offer AVAILABLE seats to waiting users in queue order.
 
-    Returns the number of offers made. A user popped while no seat is left goes
-    back to their original place in the queue.
+    A user who picked a ticket type (section) only gets a seat of that type; if
+    none is free right now they keep their place and the next user is tried.
+    So the order is strict FIFO within each ticket type. Users with no
+    preference take the best seat available. Returns the number of offers made.
     """
     available = await session.scalar(
         select(func.count())
@@ -29,17 +33,29 @@ async def dispatch_offers(
         return 0
 
     offers = 0
-    while (head := await queue.pop_head()) is not None:
-        user_id, seq = head
-        state = await session.scalar(select(User.state).where(User.id == user_id))
-        if state != "waiting":
-            await session.commit()  # end the read txn; the stale entry is dropped
-            continue
-        if await hold_best_available(session, sale, user_id, now) is None:
-            await queue.restore(user_id, seq)
-            break
-        offers += 1
-    return offers
+    while True:
+        batch = await queue.peek(SCAN_LIMIT)
+        if not batch:
+            return offers
+        prefs = await queue.get_prefs(batch)
+        progressed = False
+        for user_id, pref in zip(batch, prefs):
+            state = await session.scalar(select(User.state).where(User.id == user_id))
+            if state != "waiting":
+                await session.commit()  # end the read txn
+                await queue.remove(user_id)  # stale entry
+                progressed = True
+                continue
+            if await hold_best_available(session, sale, user_id, now, section=pref) is not None:
+                await queue.remove(user_id)
+                offers += 1
+                progressed = True
+                continue
+            if not pref:
+                return offers  # nothing AVAILABLE at all
+            # this user's ticket type is not free yet: they keep their place
+        if not progressed or len(batch) < SCAN_LIMIT:
+            return offers
 
 
 async def run_tick(session: AsyncSession, redis: Redis, now: datetime) -> dict:

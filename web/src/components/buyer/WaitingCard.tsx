@@ -29,6 +29,12 @@ export function WaitingCard({ me, sale, now }: Props) {
       </CardHeader>
       <CardContent className="space-y-4">
         <Separator />
+        {me.section && (
+          <div className="flex items-baseline justify-between">
+            <span className="text-sm text-muted-foreground">Ticket type</span>
+            <span className="text-lg font-semibold">{me.section}</span>
+          </div>
+        )}
         <div className="flex items-baseline justify-between">
           <span className="text-sm text-muted-foreground">Next release in</span>
           <span className="text-2xl font-semibold tabular-nums">{next.toFixed(1)} s</span>

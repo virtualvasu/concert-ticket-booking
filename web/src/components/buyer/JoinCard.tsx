@@ -5,21 +5,27 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
-import { CONCERT } from '@/lib/concert'
+import { CONCERT, rupees } from '@/lib/concert'
+import { cn } from '@/lib/utils'
 import type { Sale } from '@/lib/api'
 
 interface Props {
   sale: Sale | undefined
   noSale: boolean
   busy: boolean
-  onJoin: (name: string) => void
+  onJoin: (name: string, section?: string) => void
 }
 
 export function JoinCard({ sale, noSale, busy, onJoin }: Props) {
   const [name, setName] = useState('')
+  const [section, setSection] = useState<string | undefined>(undefined)
   const baseline = sale?.mode === 'baseline'
   const running = sale?.status === 'running'
   const left = sale ? sale.seats.AVAILABLE + sale.seats.LOCKED + sale.seats.HELD : 0
+  // bucket mode: a ticket type must be picked before joining
+  const needsType = !baseline && (sale?.sections.length ?? 0) > 0
+  const ready = running && !!name.trim() && !busy && (!needsType || !!section)
+  const submit = () => ready && onJoin(name.trim(), baseline ? undefined : section)
 
   let blocked: string | null = null
   if (noSale) blocked = 'No sale has been created yet.'
@@ -42,6 +48,35 @@ export function JoinCard({ sale, noSale, busy, onJoin }: Props) {
         ) : noSale ? null : (
           <Skeleton className="h-8 w-40" />
         )}
+        {!baseline && sale && sale.sections.length > 0 && (
+          <div className="space-y-2">
+            <Label>Ticket type</Label>
+            <div className="grid grid-cols-3 gap-2">
+              {sale.sections.map((t) => {
+                const selected = section === t.name
+                const soldOut = t.left === 0
+                return (
+                  <button
+                    key={t.name}
+                    type="button"
+                    disabled={!running || soldOut}
+                    onClick={() => setSection(t.name)}
+                    className={cn(
+                      'rounded-lg border p-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                      selected ? 'border-primary bg-primary/5 ring-2 ring-primary' : 'hover:bg-muted',
+                    )}
+                  >
+                    <div className="text-sm font-semibold">{t.name}</div>
+                    <div className="text-base font-bold tabular-nums">{rupees(t.price)}</div>
+                    <div className="text-xs text-muted-foreground tabular-nums">
+                      {soldOut ? 'Sold out' : `${t.left} left`}
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
         <div className="space-y-2">
           <Label htmlFor="name">Your name</Label>
           <Input
@@ -51,7 +86,7 @@ export function JoinCard({ sale, noSale, busy, onJoin }: Props) {
             placeholder="e.g. Asha"
             disabled={!running}
             onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && name.trim() && running && !busy && onJoin(name.trim())}
+            onKeyDown={(e) => e.key === 'Enter' && submit()}
           />
         </div>
         {blocked && (
@@ -64,10 +99,10 @@ export function JoinCard({ sale, noSale, busy, onJoin }: Props) {
         <Button
           className="w-full"
           size="lg"
-          disabled={!running || !name.trim() || busy}
-          onClick={() => onJoin(name.trim())}
+          disabled={!ready}
+          onClick={submit}
         >
-          {baseline ? 'Enter sale' : 'Join the queue'}
+          {baseline ? 'Enter sale' : needsType && !section ? 'Pick a ticket type' : `Join the queue for ${section ?? 'a seat'}`}
         </Button>
       </CardFooter>
     </Card>

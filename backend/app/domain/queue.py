@@ -21,6 +21,7 @@ class QueueStore:
         self._redis = redis
         self._key = f"queue:{sale_id}"
         self._seq_key = f"queue_seq:{sale_id}"
+        self._pref_key = f"pref:{sale_id}"
 
     async def join(self, user_id: str) -> int:
         """Append the user to the queue and return their sequence number."""
@@ -52,6 +53,22 @@ class QueueStore:
 
     async def remove(self, user_id: str) -> None:
         await self._redis.zrem(self._key, user_id)
+
+    async def peek(self, n: int) -> list[str]:
+        """The first ``n`` user ids in queue order, without removing them."""
+        return list(await self._redis.zrange(self._key, 0, n - 1))
+
+    # Ticket-type preference (section name) per user, in hash ``pref:{sale_id}``.
+    async def set_pref(self, user_id: str, section: str) -> None:
+        await self._redis.hset(self._pref_key, user_id, section)
+
+    async def get_pref(self, user_id: str) -> str | None:
+        return await self._redis.hget(self._pref_key, user_id)
+
+    async def get_prefs(self, user_ids: list[str]) -> list[str | None]:
+        if not user_ids:
+            return []
+        return list(await self._redis.hmget(self._pref_key, user_ids))
 
     async def drain(self) -> list[str]:
         """Atomically remove and return every queued user, in queue order."""

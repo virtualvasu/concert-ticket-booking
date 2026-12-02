@@ -10,7 +10,12 @@ from app.trace import record
 
 
 async def join_sale(
-    session: AsyncSession, redis: Redis, sale: Sale, name: str, now: datetime
+    session: AsyncSession,
+    redis: Redis,
+    sale: Sale,
+    name: str,
+    now: datetime,
+    section: str | None = None,
 ) -> User:
     """Register a new user for a running sale and commit.
 
@@ -30,6 +35,9 @@ async def join_sale(
     queued = False
     try:
         if sale.mode == "bucket":
+            if section:
+                # set before joining, so the worker never sees this user without it
+                await queue.set_pref(user.id, section)
             user.queue_seq = await queue.join(user.id)
             queued = True
             user.state = "waiting"
@@ -37,7 +45,14 @@ async def join_sale(
             user.state = "browsing"
         session.add(user)
         await record(
-            session, sale.id, "user_joined", now, user_id=user.id, name=name, seq=user.queue_seq
+            session,
+            sale.id,
+            "user_joined",
+            now,
+            user_id=user.id,
+            name=name,
+            seq=user.queue_seq,
+            **({"section": section} if section else {}),
         )
         await session.commit()
     except BaseException:

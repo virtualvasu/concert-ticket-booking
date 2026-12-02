@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 580" width="760" height="580">
+  <defs>
+    <style>
+      text { font-family: Helvetica, Arial, "Liberation Sans", sans-serif; fill: #1e293b; }
+      .title { font-size: 26px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 14px; fill: #64748b; }
+      .st { font-family: "DejaVu Sans Mono", Menlo, Consolas, monospace; font-size: 17px; font-weight: 700; }
+      .lb { font-size: 14.5px; font-weight: 700; fill: #334155; }
+      .l { font-size: 13.5px; fill: #64748b; }
+      .edge { stroke: #64748b; stroke-width: 2; fill: none; }
+    </style>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#64748b"/>
+    </marker>
+    <marker id="arrR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#b91c1c"/>
+    </marker>
+    <filter id="sh" x="-5%" y="-5%" width="110%" height="130%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+
+  <rect width="760" height="580" fill="#ffffff"/>
+
+  <text x="40" y="56" class="title">Seat Lifecycle</text>
+  <text x="40" y="82" class="subtitle">Every seat moves through four states, with one owner at a time.</text>
+
+  <!-- states -->
+  <g filter="url(#sh)">
+    <rect x="270" y="112" width="220" height="54" rx="10" fill="#f1f5f9" stroke="#64748b" stroke-width="2"/>
+    <rect x="270" y="232" width="220" height="54" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+    <rect x="270" y="352" width="220" height="54" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="2"/>
+    <rect x="270" y="472" width="220" height="54" rx="10" fill="#eef2ff" stroke="#4f46e5" stroke-width="2"/>
+  </g>
+  <text x="380" y="145" class="st" text-anchor="middle" style="fill:#334155">LOCKED</text>
+  <text x="380" y="265" class="st" text-anchor="middle" style="fill:#047857">AVAILABLE</text>
+  <text x="380" y="385" class="st" text-anchor="middle" style="fill:#b45309">HELD</text>
+  <text x="380" y="505" class="st" text-anchor="middle" style="fill:#4338ca">SOLD</text>
+
+  <!-- forward transitions -->
+  <path class="edge" d="M380,166 L380,229" marker-end="url(#arr)"/>
+  <text x="364" y="194" class="lb" text-anchor="end">Bucket tick</text>
+  <text x="364" y="213" class="l" text-anchor="end">N seats released every T s</text>
+
+  <path class="edge" d="M380,286 L380,349" marker-end="url(#arr)"/>
+  <text x="364" y="314" class="lb" text-anchor="end">Offered to queue head</text>
+  <text x="364" y="333" class="l" text-anchor="end">held for H seconds</text>
+
+  <path class="edge" d="M380,406 L380,469" marker-end="url(#arr)"/>
+  <text x="364" y="434" class="lb" text-anchor="end">Payment succeeds</text>
+  <text x="364" y="453" class="l" text-anchor="end">before the hold expires</text>
+
+  <!-- return transition -->
+  <path d="M490,379 C575,379 575,259 494,259" stroke="#b91c1c" stroke-width="2" fill="none" stroke-dasharray="6 5" marker-end="url(#arrR)"/>
+  <text x="580" y="314" class="lb" style="fill:#b91c1c">Payment fails</text>
+  <text x="580" y="333" class="l" style="fill:#b91c1c">or hold expires</text>
+</svg>

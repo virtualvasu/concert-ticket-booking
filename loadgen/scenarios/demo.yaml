@@ -1,0 +1,31 @@
+# Live-demo load test: ~35 s of uneven traffic against a steady seat release.
+# Five waves of different size and sharpness, so the Traffic chart is spiky while the
+# Seat states chart shows the bucket releasing at a flat 5 seats/s.
+# 150 seats at 10 seats / 2 s -> the last seats are released at ~30 s.
+name: demo
+seed: 7
+users: 480
+arrival:
+  kind: waves
+  waves:
+    - {at_s: 0,  users: 120, spread_s: 3}   # sale opens: sharp rush
+    - {at_s: 7,  users: 50,  spread_s: 6}   # trickle
+    - {at_s: 14, users: 160, spread_s: 3}   # biggest spike (e.g. a social-media post)
+    - {at_s: 22, users: 60,  spread_s: 7}   # slow tail
+    - {at_s: 30, users: 90,  spread_s: 4}   # late surge, mostly arrives to a sold-out sale
+behavior:
+  poll_seconds: 1
+  pay_delay_s: [1, 8]        # some users pay fast, some slowly
+  abandon_prob: 0.1          # 1 in 10 walks away from their hold -> it expires
+sale:
+  mode: bucket
+  label: live demo
+  sections:
+    - {name: VIP,    rows: 1, seats_per_row: 25, price: 5000}
+    - {name: Gold,   rows: 2, seats_per_row: 25, price: 3000}
+    - {name: Silver, rows: 3, seats_per_row: 25, price: 1500}
+  seats_per_tick: 10
+  tick_seconds: 2
+  hold_seconds: 15
+gateway: {failure_rate: 0.15, latency_ms_mean: 300, latency_ms_jitter: 200}
+max_duration_s: 180

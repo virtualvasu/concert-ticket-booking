@@ -42,12 +42,12 @@ export function BuyerPage() {
     }
   }
 
-  const onJoin = (name: string) =>
+  const onJoin = (name: string, section?: string) =>
     run(async () => {
       try {
         // Only send the stored id while that user is still active; otherwise this is a fresh join.
         const active = mine && ['waiting', 'offered', 'booked', 'browsing'].includes(mine.state)
-        const r = await join(name, active && userId ? userId : undefined)
+        const r = await join(name, active && userId ? userId : undefined, section)
         saveUserId(r.user_id)
         setUserId(r.user_id)
       } catch (e) {

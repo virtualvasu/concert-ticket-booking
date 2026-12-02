@@ -6,7 +6,7 @@ from typing import Literal
 import redis.asyncio as aioredis
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, utcnow
@@ -47,8 +47,28 @@ async def sale_summary(
         "hold_seconds": sale.hold_seconds,
         "next_tick_at": _iso(sale.next_tick_at),
         "queue_length": queue_length,
+        "sections": await _sections(session, sale.id),
         "server_time": _iso(now),
     }
+
+
+async def _sections(session: AsyncSession, sale_id: int) -> list[dict]:
+    """Ticket types, best first: name, price, total seats and seats not yet sold."""
+    rows = await session.execute(
+        select(
+            Seat.section,
+            func.min(Seat.price),
+            func.count(),
+            func.count().filter(Seat.status != "SOLD"),
+        )
+        .where(Seat.sale_id == sale_id)
+        .group_by(Seat.section)
+        .order_by(func.min(Seat.rank))
+    )
+    return [
+        {"name": name, "price": price, "total": total, "left": left}
+        for name, price, total, left in rows.all()
+    ]
 
 
 def _seat_dict(seat: Seat) -> dict:
@@ -91,6 +111,7 @@ async def get_sale(
 
 class JoinRequest(BaseModel):
     name: str = Field(min_length=1, max_length=200)
+    section: str | None = Field(default=None, max_length=50)  # ticket type; None = any
 
 
 @router.post("/queue/join")
@@ -115,8 +136,15 @@ async def join_queue(
     name = body.name.strip()
     if not name:
         raise HTTPException(422, "name required")
+    section = body.section or None
+    if section is not None:
+        known = await session.scalar(
+            select(Seat.id).where(Seat.sale_id == sale.id, Seat.section == section).limit(1)
+        )
+        if known is None:
+            raise HTTPException(422, "unknown ticket type")
     try:
-        user = await join_sale(session, redis, sale, name, utcnow())
+        user = await join_sale(session, redis, sale, name, utcnow(), section=section)
     except ValueError:
         raise HTTPException(409, "sale not running")
     position = await QueueStore(redis, sale.id).position(user.id) if sale.mode == "bucket" else None
@@ -133,8 +161,10 @@ async def me(
     sale = await session.get(Sale, user.sale_id, populate_existing=True)
 
     position = None
+    queue = QueueStore(redis, user.sale_id)
     if user.state == "waiting":
-        position = await QueueStore(redis, user.sale_id).position(user.id)
+        position = await queue.position(user.id)
+    section = await queue.get_pref(user.id)
 
     offer = None
     if user.state == "offered":
@@ -164,6 +194,7 @@ async def me(
         "reason": user.reason,
         "position": position,
         "ahead": position - 1 if position else None,
+        "section": section,
         "offer": offer,
         "booking": booking,
         "server_time": _iso(now),

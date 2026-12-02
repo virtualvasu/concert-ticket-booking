@@ -18,7 +18,15 @@ export interface Sale {
   hold_seconds: number
   next_tick_at: string | null
   queue_length: number
+  sections: TicketType[]
   server_time: string
+}
+
+export interface TicketType {
+  name: string
+  price: number
+  total: number
+  left: number
 }
 
 export interface Seat {
@@ -42,6 +50,7 @@ export interface Me {
   reason: Reason | null
   position: number | null
   ahead: number | null
+  section: string | null
   offer: Offer | null
   booking: { booking_id: number; seat: Seat; created_at: string } | null
   server_time: string
@@ -94,9 +103,9 @@ const admin = (token: string) => ({ 'X-Admin-Token': token })
 
 export const getSale = () => request<Sale>('GET', '/api/sale')
 
-export const join = (name: string, userId?: string) =>
+export const join = (name: string, userId?: string, section?: string) =>
   request<{ user_id: string; position: number | null }>('POST', '/api/queue/join', {
-    body: { name },
+    body: { name, section: section ?? null },
     headers: userId ? user(userId) : undefined,
   })
 

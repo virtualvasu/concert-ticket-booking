@@ -14,7 +14,7 @@ Each public function runs and commits its own transaction.
 
 from datetime import datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Booking, Hold, Sale, Seat, User
@@ -24,14 +24,25 @@ from app.trace import record
 async def release_seats(
     session: AsyncSession, sale_id: int, n: int, now: datetime
 ) -> list[int]:
-    """Move the ``n`` lowest-rank LOCKED seats to AVAILABLE; returns their ids."""
+    """Move ``n`` LOCKED seats to AVAILABLE; returns their ids.
+
+    Seats are released round-robin across sections (best seat of each section in
+    turn), so every ticket type keeps flowing instead of VIP going first.
+    The UPDATE below is conditional on LOCKED, so a concurrent release is still safe.
+    """
+    turn = (
+        func.row_number()
+        .over(partition_by=Seat.section, order_by=Seat.rank)
+        .label("turn")
+    )
+    locked = (
+        select(Seat.id, Seat.rank, turn)
+        .where(Seat.sale_id == sale_id, Seat.status == "LOCKED")
+        .subquery()
+    )
     picked = (
         await session.execute(
-            select(Seat.id)
-            .where(Seat.sale_id == sale_id, Seat.status == "LOCKED")
-            .order_by(Seat.rank)
-            .limit(n)
-            .with_for_update(skip_locked=True)
+            select(locked.c.id).order_by(locked.c.turn, locked.c.rank).limit(n)
         )
     ).scalars().all()
     if not picked:
@@ -53,13 +64,16 @@ async def release_seats(
 
 
 async def hold_best_available(
-    session: AsyncSession, sale: Sale, user_id: str, now: datetime
+    session: AsyncSession, sale: Sale, user_id: str, now: datetime, section: str | None = None
 ) -> Hold | None:
-    """Give ``user_id`` the best AVAILABLE seat as an active hold, or None."""
+    """Give ``user_id`` the best AVAILABLE seat (in ``section``, if given) as an active hold, or None."""
+    conds = [Seat.sale_id == sale.id, Seat.status == "AVAILABLE"]
+    if section:
+        conds.append(Seat.section == section)
     seat = (
         await session.execute(
             select(Seat)
-            .where(Seat.sale_id == sale.id, Seat.status == "AVAILABLE")
+            .where(*conds)
             .order_by(Seat.rank)
             .limit(1)
             .with_for_update(skip_locked=True)
