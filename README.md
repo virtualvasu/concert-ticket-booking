@@ -10,8 +10,7 @@ Course: Computer System Design, Booking theme, sub-theme 3.
 Team: Vasu Garg (12342330) and Kunal Sewal (12341270). Design notes are in
 [docs/design.md](docs/design.md), the build plan in [docs/implementation-plan.md](docs/implementation-plan.md).
 The final report is [report/report.pdf](report/report.pdf) (LaTeX source in `report/`) and a
-screen recording of the full flow is [submission/demo-video.mp4](submission/demo-video.mp4)
-(also on YouTube: <https://youtu.be/AFm-srrxetc>).
+screen recording of the full flow is on YouTube: <https://youtu.be/AFm-srrxetc>.
 
 Live demo (IIT Bhilai campus network): <http://10.1.75.53:3285>, admin dashboard at
 <http://10.1.75.53:3285/admin> with admin token `admin`.
@@ -206,5 +205,4 @@ analysis/      metrics, figures and report CLI
 scripts/       smoke.sh, run_experiments.sh
 docs/          design and implementation plan
 report/        final report (ACM template) and its figures
-submission/    report PDF and demo video
 ```

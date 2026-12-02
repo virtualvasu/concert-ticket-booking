@@ -31,3 +31,6 @@ report/*.bbl
 report/*.blg
 report/*.fls
 report/*.fdb_latexmk
+
+# local copy of the demo video (published on YouTube)
+submission/
